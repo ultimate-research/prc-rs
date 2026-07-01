@@ -1,5 +1,5 @@
 use crate::param::{ParamKind, ParamList, ParamStruct};
-use quick_xml::events::attributes::Attributes;
+use quick_xml::events::attributes::{AttrError, Attributes};
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
@@ -12,7 +12,7 @@ pub use quick_xml;
 /// Returns nothing if successful, otherwise an [Error](quick_xml::Error).
 pub fn write_xml<W: Write>(param: &ParamStruct, writer: &mut W) -> Result<(), quick_xml::Error> {
     let mut xml_writer = Writer::new_with_indent(writer, b' ', 2);
-    xml_writer.write_event(Event::Decl(BytesDecl::new(b"1.0", Some(b"utf-8"), None)))?;
+    xml_writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("utf-8"), None)))?;
     struct_to_node(param, &mut xml_writer, None)?;
     Ok(())
 }
@@ -25,30 +25,30 @@ fn param_to_node<W: Write>(
     macro_rules! write_constant {
         ($tag_name:literal, $value:expr) => {{
             let name = $tag_name;
-            let mut start = BytesStart::borrowed_name(name);
+            let mut start = BytesStart::new(name);
             if let Some(a) = attr {
                 start.push_attribute(a);
             }
             writer.write_event(Event::Start(start))?;
             // Is there any shorter way of expressing this?
-            writer.write_event(Event::Text(BytesText::from_plain_str(&format!(
+            writer.write_event(Event::Text(BytesText::new(&format!(
                 "{}",
                 $value
             ))))?;
-            writer.write_event(Event::End(BytesEnd::borrowed(name)))?;
+            writer.write_event(Event::End(BytesEnd::new(name)))?;
         }};
     }
     match param {
-        ParamKind::Bool(val) => write_constant!(b"bool", val),
-        ParamKind::I8(val) => write_constant!(b"sbyte", val),
-        ParamKind::U8(val) => write_constant!(b"byte", val),
-        ParamKind::I16(val) => write_constant!(b"short", val),
-        ParamKind::U16(val) => write_constant!(b"ushort", val),
-        ParamKind::I32(val) => write_constant!(b"int", val),
-        ParamKind::U32(val) => write_constant!(b"uint", val),
-        ParamKind::Float(val) => write_constant!(b"float", val),
-        ParamKind::Hash(val) => write_constant!(b"hash40", val),
-        ParamKind::Str(val) => write_constant!(b"string", val),
+        ParamKind::Bool(val) => write_constant!("bool", val),
+        ParamKind::I8(val) => write_constant!("sbyte", val),
+        ParamKind::U8(val) => write_constant!("byte", val),
+        ParamKind::I16(val) => write_constant!("short", val),
+        ParamKind::U16(val) => write_constant!("ushort", val),
+        ParamKind::I32(val) => write_constant!("int", val),
+        ParamKind::U32(val) => write_constant!("uint", val),
+        ParamKind::Float(val) => write_constant!("float", val),
+        ParamKind::Hash(val) => write_constant!("hash40", val),
+        ParamKind::Str(val) => write_constant!("string", val),
         ParamKind::List(val) => list_to_node(val, writer, attr)?,
         ParamKind::Struct(val) => struct_to_node(val, writer, attr)?,
     };
@@ -61,8 +61,8 @@ fn list_to_node<W: Write>(
     writer: &mut Writer<W>,
     attr: Option<(&str, &str)>,
 ) -> Result<(), quick_xml::Error> {
-    let name = b"list";
-    let mut start = BytesStart::borrowed_name(name);
+    let name = "list";
+    let mut start = BytesStart::new(name);
     if let Some(a) = attr {
         start.push_attribute(a);
     }
@@ -74,7 +74,7 @@ fn list_to_node<W: Write>(
         for (index, child) in param.0.iter().enumerate() {
             param_to_node(child, writer, Some(("index", &format!("{}", index))))?;
         }
-        writer.write_event(Event::End(BytesEnd::borrowed(name)))?;
+        writer.write_event(Event::End(BytesEnd::new(name)))?;
     }
     Ok(())
 }
@@ -84,8 +84,8 @@ fn struct_to_node<W: Write>(
     writer: &mut Writer<W>,
     attr: Option<(&str, &str)>,
 ) -> Result<(), quick_xml::Error> {
-    let name = b"struct";
-    let mut start = BytesStart::borrowed_name(name);
+    let name = "struct";
+    let mut start = BytesStart::new(name);
     if let Some(a) = attr {
         start.push_attribute(a);
     }
@@ -97,7 +97,7 @@ fn struct_to_node<W: Write>(
         for (hash, child) in param.0.iter() {
             param_to_node(child, writer, Some(("hash", &format!("{}", hash))))?;
         }
-        writer.write_event(Event::End(BytesEnd::borrowed(name)))?;
+        writer.write_event(Event::End(BytesEnd::new(name)))?;
     }
     Ok(())
 }
@@ -106,8 +106,8 @@ fn struct_to_node<W: Write>(
 /// Returns the param if successful, otherwise a [ReadErrorWrapper].
 pub fn read_xml<R: BufRead>(buf_reader: &mut R) -> Result<ParamStruct, ReadErrorWrapper> {
     let mut reader = Reader::from_reader(buf_reader);
-    reader.expand_empty_elements(true);
-    reader.trim_text(true);
+    reader.config_mut().expand_empty_elements = true;
+    reader.config_mut().trim_text(true);
     let mut buf = Vec::with_capacity(0x100);
     let mut stack = ParamStack::with_capacity(0x100);
 
@@ -254,6 +254,7 @@ pub enum QuickXmlEventType {
     PI,
     Start,
     Text,
+    GeneralRef,
 }
 
 impl<'a> From<&'a Event<'a>> for QuickXmlEventType {
@@ -269,6 +270,7 @@ impl<'a> From<&'a Event<'a>> for QuickXmlEventType {
             Event::PI(_) => Self::PI,
             Event::Start(_) => Self::Start,
             Event::Text(_) => Self::Text,
+            Event::GeneralRef(_) => Self::GeneralRef,
         }
     }
 }
@@ -281,13 +283,19 @@ impl From<quick_xml::Error> for ReadError {
 
 impl From<Utf8Error> for ReadError {
     fn from(f: Utf8Error) -> Self {
-        Self::QuickXml(quick_xml::Error::from(f))
+        Self::QuickXml(quick_xml::Error::Encoding(f.into()))
     }
 }
 
 impl From<ioError> for ReadError {
     fn from(f: ioError) -> Self {
         Self::QuickXml(quick_xml::Error::from(f))
+    }
+}
+
+impl From<AttrError> for ReadError {
+    fn from(f: AttrError) -> Self {
+        Self::QuickXml(quick_xml::Error::InvalidAttr(f))
     }
 }
 
@@ -374,7 +382,7 @@ impl<'a> ParamStack<'a> {
                     let hash = attributes
                         .collect::<Result<Vec<_>, _>>()?
                         .iter()
-                        .find(|attr| attr.key == b"hash")
+                        .find(|attr| attr.key.as_ref() == b"hash")
                         .ok_or(ReadError::MissingHash)
                         .and_then(|attr| {
                             FromStr::from_str(from_utf8(&attr.value)?)
@@ -495,7 +503,7 @@ fn read_xml_loop<R: BufRead>(
 ) -> Result<ParamStruct, ReadErrorWrapper> {
     let mut pre_position;
     loop {
-        pre_position = reader.buffer_position();
+        pre_position = reader.buffer_position() as usize;
         macro_rules! try_with_position {
             ($run:expr) => {
                 match $run {
@@ -504,18 +512,20 @@ fn read_xml_loop<R: BufRead>(
                         return Err(ReadErrorWrapper::new(
                             ReadError::from(e),
                             pre_position,
-                            reader.buffer_position() - 1,
+                            reader.buffer_position() as usize - 1,
                         ))
                     }
                 }
             };
         }
-        let event = try_with_position!(reader.read_event(buf));
+        let event = try_with_position!(reader.read_event_into(buf));
         match event {
-            Event::Start(start) => try_with_position!(stack.push(start.name(), start.attributes())),
+            Event::Start(start) => {
+                try_with_position!(stack.push(start.name().as_ref(), start.attributes()))
+            }
             Event::Text(text) => try_with_position!(stack.handle_text(&*text)),
             Event::End(end) => {
-                if let Some(p) = try_with_position!(stack.pop(end.name())) {
+                if let Some(p) = try_with_position!(stack.pop(end.name().as_ref())) {
                     return Ok(p);
                 }
             }
@@ -525,7 +535,7 @@ fn read_xml_loop<R: BufRead>(
                 return Err(ReadErrorWrapper::new(
                     ReadError::UnhandledEvent(QuickXmlEventType::from(&event)),
                     pre_position,
-                    reader.buffer_position(),
+                    reader.buffer_position() as usize,
                 ))
             }
         }
